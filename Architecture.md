@@ -1,21 +1,24 @@
 # Rift Architecture
- 
-## 1. Overview
- 
-- Rift settles trade payments for businesses in Kenya and Tanzania. Businesses pay and get paid in local currency (KES, TZS) or from a USD balance.
-- Rift's backend nets what businesses owe each other once a day. Only the residual moves, as USDC on Stellar: to international suppliers (starting with China) and between our Kenya and Tanzania nodes.
-- Netting runs in Rift's backend. Every movement of money runs on Stellar through four integrations:
-| Integration | Role |
+
+## 1. What we are building
+
+Rift settles trade payments for businesses in Kenya and Tanzania. A business pays in shillings or from a USD balance, and its supplier gets paid the same day.
+
+Most of this trade runs in both directions. Kenyan firms buy from Tanzanian firms and the other way round. So once a day we add up who owes whom and move only the difference. This netting runs in our backend. The money itself moves on Stellar as USDC: to international suppliers (we start with China) and between our Kenya and Tanzania nodes.
+
+We use four integrations.
+
+| Integration | What we use it for |
 | --- | --- |
-| **Anchor Platform** (×2) | Kenya and Tanzania nodes: KYB (SEP-12), firm FX quotes (SEP-38), cross-border receive (SEP-31), local payouts via SasaPay and TEMBO |
-| **DFNS** | Non-custodial passkey wallets for businesses; policy-controlled wallets for Rift's treasury and nodes |
-| **CCTP** | Moves USDC from Base to Stellar (native 1:1) |
-| **Stellar Wallets Kit** | Pay-in page where international buyers pay a Rift business's invoice from any Stellar wallet |
- 
-## 2. Components and trust boundaries
- 
-### 2.1 Component overview
- 
+| Anchor Platform (one per country) | KYB (SEP-12), firm FX quotes (SEP-38), receiving cross-border payments (SEP-31), and paying out through SasaPay and TEMBO |
+| DFNS | Passkey wallets for businesses, and policy-controlled wallets for our treasury and nodes |
+| CCTP | Moving USDC from Base to Stellar |
+| Stellar Wallets Kit | A page where an international buyer pays a Rift business's invoice from their own Stellar wallet |
+
+## 2. System overview
+
+### 2.1 Components
+
 ```mermaid
 flowchart LR
   subgraph USERS["Users"]
@@ -24,7 +27,7 @@ flowchart LR
     BUY["International buyers"]
     ANC["Other anchors and wallets"]
   end
- 
+
   subgraph RIFT["Rift backend"]
     direction TB
     APP["Rift app and API"]
@@ -32,7 +35,7 @@ flowchart LR
     PRICE["Pricing service"]
     SETTLE["Settlement service and indexer"]
   end
- 
+
   subgraph INT["Integrations"]
     direction TB
     SWK["Stellar Wallets Kit"]
@@ -41,22 +44,22 @@ flowchart LR
     DFNS["DFNS wallets"]
     CCTP["CCTP from Base"]
   end
- 
+
   subgraph XLM["Stellar network"]
     direction TB
     BACC[("Business accounts")]
     NODES[("KE and TZ node accounts")]
     TREAS[("Treasury - USDC")]
   end
- 
+
   subgraph OFF["Local rails"]
     direction TB
     SASA["SasaPay - KES"]
     TEMBO["TEMBO - TZS"]
   end
- 
+
   SUP["International suppliers"]
- 
+
   BIZ -->|passkey| APP
   BUY --> SWK
   ANC -->|SEP-31| APKE
@@ -78,11 +81,18 @@ flowchart LR
   TREAS -->|USDC| SUP
   BACC -->|USDC| SUP
 ```
- 
-### 2.2 Money flow
- 
-The numbers follow one daily cycle: (1) local pay-ins, (2) USDC to international suppliers, (3) net settlement between countries over SEP-31, (4) local payouts, (5) nodes convert the residual, (6) nodes repay the treasury. Unnumbered flows happen at any time.
- 
+
+### 2.2 How money moves
+
+The numbers follow one daily cycle. Flows without a number can happen at any time.
+
+1. Businesses pay in shillings.
+2. The treasury pays international suppliers in USDC.
+3. The treasury sends the net amount between countries over SEP-31.
+4. The nodes pay local recipients in shillings.
+5. The nodes convert what they owe into USDC.
+6. The nodes repay the treasury.
+
 ```mermaid
 flowchart LR
   subgraph LOCAL["Local currency - off-chain"]
@@ -92,15 +102,15 @@ flowchart LR
     TEMBO["TEMBO - TZS float"]
     RCPT["Local recipients"]
   end
- 
+
   subgraph BASE["Base"]
     direction TB
     ONR["On-ramp partners"]
     RB["Rift USDC on Base"]
   end
- 
+
   CCTP["CCTP burn and mint"]
- 
+
   subgraph XLM["Stellar - Rift accounts"]
     direction TB
     TREAS[("Treasury")]
@@ -111,14 +121,14 @@ flowchart LR
     FEE[("Fee and sponsor account")]
     BACC[("Business accounts")]
   end
- 
+
   subgraph OUT["External on Stellar"]
     direction TB
     SUP["International suppliers"]
     BUY["International buyers"]
     ANC["Other anchors"]
   end
- 
+
   PAYER -->|1 KES or TZS pay-in| SASA
   PAYER -->|1 KES or TZS pay-in| TEMBO
   TREAS -->|2 USDC with invoice memo| SUP
@@ -139,164 +149,145 @@ flowchart LR
   ANC -->|SEP-31| TZD
   FEE -.->|reserves and fee bumps| BACC
 ```
- 
-### 2.3 Trust boundaries
- 
-| Boundary | Who holds what | Trust assumption |
+
+### 2.3 Who holds what
+
+| Party | Holds | What you have to trust |
 | --- | --- | --- |
-| Businesses | Their own DFNS delegated wallet (passkey on their device) | Rift cannot sign for a business wallet |
-| Licensed partners | Local-currency float (KES at SasaPay, TZS at TEMBO) | Regulated PSPs; reconciled daily |
-| Rift backend | Ledger, netting, pricing, orchestration | Trusted operator; all settlement is visible on Stellar |
-| Rift Stellar accounts | Treasury and node accounts in DFNS org wallets | Every payment passes DFNS Policy Engine rules |
- 
+| Businesses | Their own DFNS wallet, signed with a passkey on their device | Nothing about Rift. We cannot sign for a business wallet. |
+| SasaPay and TEMBO | The shilling float | They are licensed payment providers. We reconcile against their statements every day. |
+| Rift backend | The ledger, netting, pricing and settlement logic | That we net correctly. Every settlement payment is visible on Stellar. |
+| Rift's Stellar accounts | The USDC treasury and node balances | Keys sit in DFNS, and every payment has to pass our DFNS policy rules. |
+
 ## 3. Accounts and keys
- 
-All Stellar accounts are classic accounts (G-addresses). USDC is Circle's native USDC on Stellar (7 decimals).
- 
-| Account | Custody | Signs | Controls |
+
+Every account is a normal Stellar account (a G-address). We use Circle's USDC on Stellar.
+
+| Account | Wallet type | Who signs | Limits |
 | --- | --- | --- | --- |
-| Treasury | DFNS org wallet | Settlement service, with approval above threshold | Policy Engine: `TransactionAmountLimit`, `TransactionVelocity`, `RecipientWhitelist` (known suppliers and node accounts), approval quorum above $10K |
-| KE node / TZ node | DFNS org wallets | Node operator | Same policies; can only pay the treasury and whitelisted accounts |
-| Anchor distribution accounts | DFNS org wallets (one per Anchor Platform) | Anchor Platform business server | Receive SEP-31 payments |
-| Fee and sponsor account | DFNS org wallet | Settlement service | Pays fee bumps (CAP-15) and sponsors reserves (CAP-33); holds XLM only |
-| Business accounts | DFNS **delegated** wallets | The business, with its passkey | Optional second signer (finance officer) via Stellar multisig |
- 
-- **No XLM for businesses.** Rift creates each business account and its USDC trustline inside a sponsorship sandwich (`BeginSponsoringFutureReserves` / `EndSponsoringFutureReserves`, CAP-33), so Rift pays the base and trustline reserves. Business payments are wrapped in fee-bump transactions (CAP-15) paid from the fee account.
-- **Signing model.** DFNS holds keys and produces signatures. Rift builds every transaction with the Stellar SDK. A Stellar signature is an ed25519 signature over the transaction hash, so it doesn't matter which account is the transaction source.
-  - *Single-signer transactions* (treasury and node payments): sent through DFNS's sign-and-broadcast endpoint, so Policy Engine rules see the payment before it is signed.
-  - *Multi-party transactions* (sponsored account setup, fee bumps, two-signer payments): Rift computes the transaction hash with the Stellar SDK (`tx.hash()`). Each signer's DFNS key signs that 32-byte hash through the key signature endpoint (`POST /keys/{keyId}/signatures`, `kind: Hash`), which returns the ed25519 signature without broadcasting. Rift attaches the signatures to the envelope (`addSignature`, which also verifies each one) and submits it to Stellar RPC itself. This path does not depend on which account is the transaction source.
-  - Because hash signing shows DFNS only a hash, Rift's app displays the decoded payment (recipient, amount, memo) to the user before the passkey prompt, and signature requests on Rift's own keys are gated by a `Wallets:Sign` policy.
-| Transaction | Source account | Signatures needed | How they are collected |
-| --- | --- | --- | --- |
-| Create business account + USDC trustline (sponsored) | Fee and sponsor account | Sponsor, and the new business key (for `ChangeTrust` and `EndSponsoringFutureReserves`) | Sponsor: DFNS org signature. Business: DFNS delegated signature, approved with the passkey. |
-| Business payment | Business account | Business key (inner transaction); fee account (fee-bump envelope) | Business signs the inner transaction with its passkey. The fee account signs the fee bump. |
-| Business payment with second approver | Business account | Both business signers (inner); fee account (fee bump) | Each signer approves with their own passkey. Rift attaches both signatures, then the fee bump. |
-| Treasury or node payment | Treasury or node | One | DFNS sign-and-broadcast, after Policy Engine approval |
-- **Large-payment approval.** DFNS policies don't apply to delegated wallets, because the business alone controls them. So:
-  - Rift's app enforces maker-checker: a payment above the business's limit (default $10K) needs a second user to approve in the app before a signature is requested.
-  - Businesses that want this enforced on-chain add the finance officer's DFNS key as a second signer with `SetOptions` (medium threshold 2). Then every payment needs both signatures.
-- **Recovery.** DFNS delegated recovery credentials. Rift never holds a business's recovery key.
-## 4. Integrations
- 
-### 4.1 Anchor Platform (KE and TZ nodes)
- 
-| Item | Detail |
-| --- | --- |
-| Role | One Anchor Platform per country node, for local-currency receive and payout |
-| SEP-1 | `stellar.toml` per node on Rift's domain |
-| SEP-10 | Authentication for partner anchors, wallets and business accounts |
-| SEP-12 | KYB for every business; a business can't transact until SEP-12 status is `ACCEPTED` |
-| SEP-38 | Firm quotes for inbound SEP-31 payments (`POST /quote`, `context: sep31`, short `expires_at`), priced by Rift's pricing service. In-app pay-in quotes come from the same service with the same firm-quote model. |
-| SEP-31 (receive) | Other anchors and Rift's own treasury send USDC; the node pays out KES / TZS via SasaPay / TEMBO |
-| Rift builds | Business server: SEP-12 customer callbacks, pricing endpoint, and the payout adapter (`notify_onchain_funds_received` → partner payout → `notify_offchain_funds_sent`) |
- 
-### 4.2 DFNS
- 
-| Item | Detail |
-| --- | --- |
-| Role | Business wallets (delegated, passkey) and Rift's treasury, node and fee wallets (org, policy-controlled) |
-| Rift builds | Delegated registration and login, wallet creation, sponsored account and trustline setup, fee-bumped payments, signature collection and envelope assembly, Policy Engine configuration |
-| DFNS endpoints used | Delegated registration and login; create wallet; sign-and-broadcast (`kind: Transaction`, XDR envelope) for single-signer payments; key signature (`POST /keys/{keyId}/signatures`, `kind: Hash`, no broadcast) for multi-party transactions |
- 
-### 4.3 CCTP
- 
-| Item | Detail |
-| --- | --- |
-| Role | Move USDC from Base to the Stellar treasury, 1:1 native |
-| Flow | `depositForBurn` on Base with destination domain 27 (Stellar). `mintRecipient` and `destinationCaller` are set to Circle's `CctpForwarder`, with the treasury as forward recipient in hook data. The treasury holds a USDC trustline. |
-| Used for | (1) Treasury funding; (2) node repayments when the on-ramp partner delivers USDC on Base; (3) existing customers moving Base balances |
-| Precision | Stellar USDC has 7 decimals, CCTP messages use 6. We send whole 6-decimal amounts. |
- 
-### 4.4 Stellar Wallets Kit
- 
-| Item | Detail |
-| --- | --- |
-| Role | Invoice pay-in page for international buyers paying a Rift business |
-| Flow | Buyer connects Freighter, LOBSTR, xBull or another supported wallet and pays USDC directly to the business's account, with the invoice reference as memo |
- 
-## 5. Backend services
- 
-| Service | Responsibility |
-| --- | --- |
-| Ledger | Double-entry ledger per business and per node, in USD and local currency |
-| Netting engine | Records obligations, closes one cycle per day (15:00 EAT) and computes the net position per node plus the international leg |
-| Pricing service | Prices KES/USD and TZS/USD. Backs Anchor Platform's SEP-38 endpoint and the in-app quotes, with the same expiry rules. |
-| Settlement service | Builds Stellar transactions from the cycle result, gets them signed through DFNS, submits them and retries idempotently. Every payment carries a memo linking it to the cycle and invoice. |
-| Indexer | Reads Rift's accounts from Stellar RPC / Horizon, reconciles every on-chain payment against the ledger, and produces volume reports |
- 
-Obligation rules:
- 
-- Payer has SEP-12 status `ACCEPTED`.
-- Payer's node is active.
-- The amount is covered by confirmed pre-funding or the payer's USD balance.
-- The amount is within the payer's daily limit.
-- Above the single-payment limit, a second approver has approved.
-### 5.1 Interfaces
- 
-```ts
-// Pricing — backs Anchor Platform's SEP-38 endpoint and in-app quotes
-POST /rfq/quotes { sell_asset, buy_asset, sell_amount | buy_amount, context }
-  -> { quote_id, price, total_price, fee, sell_amount, buy_amount, expires_at }
- 
-// Pay-in confirmation (§7)
-POST /webhooks/sasapay | /webhooks/tembo   // signature-verified
-  -> credit_prefund(business_id, quote_id, psp_receipt_id, amount_local, amount_usd)
- 
-// Obligations
-POST /obligations { payer_id, payee, amount_usd, invoice_ref, quote_id }
-  -> { obligation_id, status: "accepted" | "pending_approval" | "rejected", reason? }
-POST /obligations/{id}/approve            // second approver, passkey-authenticated
- 
-// Netting cycle
-close_cycle(cycle_id) -> { net_per_node: Map<node_id, usd>, intl_payouts: Payout[] }
- 
-// Settlement on Stellar
-build_batch(cycle_id) -> StellarPayment[]   // { from, to, asset: USDC, amount, memo, kind }
-submit(batch)         -> { tx_hash, status }[]   // treasury payments via DFNS sign-and-broadcast, retried idempotently
-collect_signatures(tx_xdr, signers[]) -> signed_xdr   // multi-party: each DFNS key signs tx.hash(), attached by Rift
-record_repayment(cycle_id, node_id, tx_hash)
-mark_overdue(cycle_id, node_id)              // runs at T+2 if not repaid; suspends node
- 
-// Indexer
-ingest(from_ledger, to_ledger)               // matches Rift account payments by memo
-volume_report(from, to) -> { total_usd, payments: { tx_hash, kind, amount }[] }
-```
- 
-Anchor Platform integration points:
- 
-- SEP-12 customer callbacks to the business server
-- the pricing callback behind SEP-38
-- JSON-RPC: `notify_onchain_funds_received`, `notify_offchain_funds_sent`
-### 5.2 Storage design
- 
-**Off-chain (Postgres, double-entry).** Settled records are append-only.
- 
-| Table | Key fields | Invariant |
+| Treasury | DFNS organisation wallet | Settlement service; a person approves anything over $10K | Amount limit, velocity limit, and a whitelist of suppliers and node accounts |
+| KE node, TZ node | DFNS organisation wallets | Node operator | Same rules. Can only pay the treasury and whitelisted accounts. |
+| Anchor distribution accounts | DFNS organisation wallets, one per Anchor Platform | Our business server | Receive SEP-31 payments |
+| Fee and sponsor account | DFNS organisation wallet | Settlement service | Holds XLM only |
+| Business accounts | DFNS delegated wallets | The business, with its passkey | Optional second signer |
+
+**Businesses never need XLM.** We create each business account and its USDC trustline with sponsored reserves (CAP-33), so we pay the reserves. We wrap each business payment in a fee-bump transaction (CAP-15), so we pay the fee as well.
+
+**Approving large payments.** DFNS policies do not apply to delegated wallets, because only the business controls them. So our app handles approval: a payment over the business's limit (default $10K) needs a second person at the business to approve it before we ask for a signature. A business that wants this enforced by the network can add its finance officer as a second signer on the account (`SetOptions`, medium threshold 2). After that, every payment needs both signatures.
+
+**Recovery.** Businesses use DFNS recovery credentials. We never hold a business's recovery key.
+
+### How transactions get signed
+
+DFNS holds the keys. We build every transaction ourselves with the Stellar SDK.
+
+Treasury and node payments have one signer. We send these through DFNS's sign-and-broadcast endpoint, so the policy rules see the full payment before it is signed.
+
+Some transactions need more than one signature: sponsored account setup, fee bumps, and payments with a second approver. For these we compute the transaction hash and ask each signer's DFNS key to sign it (`POST /keys/{keyId}/signatures`, `kind: Hash`). DFNS returns the signature and does not broadcast. We attach the signatures, check them, and submit to Stellar ourselves.
+
+When a key signs a hash, DFNS cannot see the payment details. So our app shows the business the recipient, amount and memo before the passkey prompt. Signature requests on our own keys go through a `Wallets:Sign` policy.
+
+| Transaction | Source account | Signatures needed |
 | --- | --- | --- |
-| `businesses` | id, stellar_account, node_id, kyb_status, sep12_customer_id, single_limit, daily_limit, approver_user_id | No obligations unless `kyb_status = ACCEPTED` |
-| `nodes` | id, country, stellar_account, cycle_cap, status | `cycle_cap ≤ treasury balance` |
-| `quotes` | id, business_id, pair, price, fee, sell_amount, buy_amount, expires_at, status | Firm, used once; expired quotes can't be credited |
-| `prefunds` | id, business_id, cycle_id, quote_id, psp, **psp_receipt_id (unique)**, amount_local, amount_usd | One credit per PSP receipt (idempotent) |
-| `obligations` | id, cycle_id, payer_id, payee, amount_usd, quote_id, invoice_ref, status, approved_by | Sum of a payer's accepted obligations ≤ its pre-funding + USD balance |
-| `cycles` | id, closes_at, due_at, state | `Open → Closed → Settled → Repaid`, or `Overdue` |
-| `net_positions` | cycle_id, node_id, net_usd | Sum across nodes + international leg = 0 |
-| `settlements` | id, cycle_id, kind, from, to, amount, memo, **stellar_tx_hash (unique)**, status | Created only for a `Closed` cycle; each one matched on-chain by the indexer |
-| `ledger_entries` | id, account, debit, credit, currency, ref | Debits = credits per transaction |
- 
-`kind` is one of: `intl_payout`, `net_sep31`, `repayment`.
- 
-**On-chain (Stellar account state):**
- 
-| Account | Signers / thresholds | Trustlines | Reserves |
+| Create a business account and USDC trustline (sponsored) | Fee and sponsor account | Sponsor key and the new business key |
+| Business payment | Business account | Business key, then the fee account signs the fee bump |
+| Business payment with second approver | Business account | Both business signers, then the fee account signs the fee bump |
+| Treasury or node payment | Treasury or node | One, after policy approval |
+
+## 4. Integrations
+
+### 4.1 Anchor Platform
+
+We run one Anchor Platform per country.
+
+| SEP | How we use it |
+| --- | --- |
+| SEP-1 | A `stellar.toml` for each node on our domain |
+| SEP-10 | Login for partner anchors, wallets and business accounts |
+| SEP-12 | KYB. A business cannot transact until its status is `ACCEPTED`. |
+| SEP-38 | Firm quotes for incoming SEP-31 payments, priced by our pricing service |
+| SEP-31 | Receive only. Another anchor, or our own treasury, sends USDC and the node pays out shillings. |
+
+We build the business server that sits behind Anchor Platform. It handles the KYB callbacks, serves prices, and runs payouts: when USDC arrives it calls `notify_onchain_funds_received`, pays out through SasaPay or TEMBO, then calls `notify_offchain_funds_sent`.
+
+### 4.2 DFNS
+
+We use delegated wallets for businesses and organisation wallets for our own accounts. On our side we build the registration and login flow, wallet creation, sponsored account setup, fee-bumped payments, signature collection, and the policy configuration.
+
+### 4.3 CCTP
+
+We burn USDC on Base with Stellar as the destination (domain 27). Following Circle's guidance for Stellar, we set both `mintRecipient` and `destinationCaller` to Circle's `CctpForwarder`, which forwards the minted USDC to our treasury. The treasury holds a USDC trustline.
+
+We use it for three things: funding the treasury, node repayments when our on-ramp partner delivers USDC on Base, and existing customers moving their Base balances over.
+
+Stellar USDC has 7 decimals and CCTP messages carry 6, so we only send amounts with 6 decimals or fewer.
+
+### 4.4 Stellar Wallets Kit
+
+An international buyer opens an invoice link, connects Freighter, LOBSTR, xBull or another supported wallet, and pays USDC straight to the business's account. The invoice reference goes in the memo.
+
+## 5. Backend
+
+| Service | What it does |
+| --- | --- |
+| Ledger | Double-entry books for each business and node, in USD and shillings |
+| Netting engine | Records what businesses owe, closes one cycle a day at 15:00 EAT, and works out the net amount per node and the international payments |
+| Pricing service | Prices KES/USD and TZS/USD. It serves both the SEP-38 quotes and the quotes a business sees in our app. |
+| Settlement service | Turns a closed cycle into Stellar payments, gets them signed and submits them. It is safe to retry. |
+| Indexer | Reads our accounts on Stellar, matches every payment to the ledger, and reports volume |
+
+We accept an obligation only if all of these hold:
+
+- the payer has passed KYB
+- the payer's node is active
+- the payer has paid in enough, or has enough USD balance
+- the amount is within the payer's daily limit
+- a second person has approved it, if it is over the single-payment limit
+
+### 5.1 Planned interfaces
+
+These are the interfaces we will build for the Stellar integration. Names may change during the build.
+
+| Interface | Called by | What it does |
+| --- | --- | --- |
+| Quote endpoint | Anchor Platform (SEP-38) and our app | Returns a firm price, fee and expiry time |
+| SasaPay and TEMBO webhooks | The payment providers | Check the provider's signature, then credit the business's pay-in against its quote and the provider's receipt number |
+| Submit obligation | Our app | Records a payment the business wants to make, and accepts it, holds it for approval, or rejects it |
+| Approve obligation | Our app (second approver) | Releases an obligation that was held |
+| Close cycle | Scheduler, daily | Fixes the net amount per node and the list of international payments |
+| Build and submit settlement | Settlement service | Creates the Stellar payments for a closed cycle, gets them signed through DFNS and submits them |
+| Record repayment | Indexer | Marks a node's repayment once it lands on Stellar |
+| Mark overdue | Scheduler, at T+2 | Suspends a node that has not repaid |
+| Volume report | Indexer | Totals business payment volume with transaction hashes |
+
+### 5.2 Planned storage
+
+**In our database (Postgres).** These tables are new for the Stellar integration. Settled records are never edited.
+
+| Table | Holds | Rule we enforce |
+| --- | --- | --- |
+| `businesses` | Stellar account, node, KYB status, limits, approver | No obligations until KYB is accepted |
+| `nodes` | Country, Stellar account, cycle cap, status | The cap can never exceed the treasury balance |
+| `quotes` | Pair, price, fee, amounts, expiry | Used once. An expired quote cannot be credited. |
+| `prefunds` | Business, quote, provider receipt number, amounts | One credit per receipt number |
+| `obligations` | Payer, payee, USD amount, invoice, status | A payer's accepted obligations cannot exceed what it has paid in plus its USD balance |
+| `cycles` | Close time, due time, state | Moves through Open, Closed, Settled, Repaid (or Overdue) |
+| `net_positions` | Net USD per node per cycle | Everything in a cycle sums to zero |
+| `settlements` | Type, from, to, amount, memo, Stellar transaction hash | One row per on-chain payment. Each is matched by the indexer. |
+| `ledger_entries` | Debits and credits | Debits equal credits |
+
+**On Stellar.** What we keep on-chain is the state of each account.
+
+| Account | Signers | Trustlines | Reserves paid by |
 | --- | --- | --- | --- |
-| Treasury, nodes, anchor distribution | Single DFNS org key; policy enforced in DFNS | USDC | Rift-funded |
-| Fee and sponsor account | Single DFNS org key | none (XLM only) | Rift-funded |
-| Business account | DFNS delegated key; optional second signer, medium threshold 2 | USDC | Sponsored by Rift (CAP-33) |
- 
-**Memo format** (text, at most 28 bytes): `R{cycle}:{invoice_ref}`, for example `R1042:INV-88213`. SEP-31 payments use the memo the receiving anchor issues, stored in `settlements.memo`.
- 
-## 6. End-to-end cycle
- 
+| Treasury, nodes, anchor distribution | One DFNS key | USDC | Rift |
+| Fee and sponsor account | One DFNS key | None | Rift |
+| Business account | The business's DFNS key, plus an optional second signer | USDC | Rift (sponsored) |
+
+**Memos.** Each settlement payment carries a text memo in the form `R{cycle}:{invoice}`, for example `R1042:INV-88213`. Stellar text memos are limited to 28 bytes. SEP-31 payments use the memo the receiving anchor gives us.
+
+## 6. One cycle, step by step
+
 ```mermaid
 sequenceDiagram
   autonumber
@@ -307,13 +298,13 @@ sequenceDiagram
   participant S as CN supplier
   participant A as Anchor Platform TZ
   participant N as KE node
- 
+
   B->>R: Log in with passkey (KYB done via SEP-12)
   B->>R: Request firm quote from pricing service
   R-->>B: quote_id, rate, expires_at
   B->>P: Pay KES with quote reference before expiry
   P->>R: Webhook - receipt confirmed
-  R->>R: credit_prefund with quote_id and receipt
+  R->>R: Credit pay-in against quote and receipt
   B->>R: Submit obligation (supplier, USD amount, invoice)
   Note over R: Daily cycle close at 15:00 EAT - net per node and international leg
   R->>T: Settlement batch, approved by DFNS policy
@@ -322,39 +313,49 @@ sequenceDiagram
   A->>A: Pay TZ recipients in TZS via TEMBO
   N->>T: Repay residual in USDC by T+2
 ```
- 
-**Worked example (illustrative)**
- 
-| Payer → payee | USD |
+
+**Example (illustrative numbers)**
+
+| Who pays whom | USD |
 | --- | --- |
-| KE importers → TZ suppliers | 250,000 |
-| TZ importers → KE suppliers | 240,000 |
-| KE importers → CN suppliers | 100,000 |
-| TZ importers → CN suppliers | 60,000 |
-| **Total trade** | **650,000** |
- 
-- KE↔TZ: 490,000 of trade nets to 10,000, paid by the treasury to the TZ node via SEP-31.
-- China: 160,000 paid by the treasury in USDC to suppliers' Stellar addresses.
-- Treasury pays out 170,000 in total. The KE node repays 110,000 (100,000 China + 10,000 net) and the TZ node repays 60,000.
-- The remaining 480,000 of KE↔TZ trade settles locally from each node's local-currency float, without crossing a border.
-## 7. Fiat pay-in confirmation (the node as trusted oracle)
- 
-A pay-in is confirmed to Rift's ledger through `credit_prefund`. Stellar payments are only released against confirmed pay-ins.
- 
-1. The business pays KES to the KE node's SasaPay collection account with the quote reference.
-2. SasaPay's signed webhook reaches the business server. Rift checks the signature, amount and reference, then credits pre-funding linked to the `quote_id` and the PSP receipt ID.
-3. The node is therefore a trusted oracle: Stellar cannot see M-Pesa or bank rails. We limit what that trust can cost:
-   - **Exposure cap per node per cycle.** It starts at $10,000 and can never exceed the treasury's USDC balance, so a false credit can't cost more than the cap.
-   - **Separation of duties.** The service that credits pre-funding can't sign treasury payments. Treasury payouts above the threshold need DFNS policy approval.
-   - **Daily reconciliation.** Credited pre-funding is matched against the PSP statement, and the Stellar payouts against the ledger (via the indexer). Any mismatch pauses that node's next cycle and raises an alert.
-   - **Audit trail.** Every on-chain settlement memo links to a cycle and invoice, and every credit links to a PSP receipt.
-## 8. Node repayment and failure handling
- 
-Residuals are paid from Rift's own treasury, and nodes repay the treasury. No outside capital is involved.
- 
-- **Why default risk is low.** Payouts happen only after the payers' local currency has reached the node's PSP account. A late repayment means a conversion delay or a PSP problem, not a missing borrower.
-- **Due time.** T+2 after the cycle closes.
-- **Cycle states.** `Open → Closed → Settled → Repaid`, or `Overdue`.
+| Kenyan importers to Tanzanian suppliers | 250,000 |
+| Tanzanian importers to Kenyan suppliers | 240,000 |
+| Kenyan importers to Chinese suppliers | 100,000 |
+| Tanzanian importers to Chinese suppliers | 60,000 |
+| Total trade | 650,000 |
+
+Kenya and Tanzania owe each other 490,000 in total, but the difference is only 10,000. The treasury sends that 10,000 to the Tanzania node over SEP-31. The other 480,000 is settled locally: each node pays its own country's suppliers from the shillings its own importers paid in.
+
+The 160,000 owed to Chinese suppliers goes out from the treasury in USDC.
+
+So the treasury pays out 170,000 on Stellar for 650,000 of trade. The Kenya node repays 110,000 and the Tanzania node repays 60,000.
+
+## 7. How we confirm a shilling pay-in
+
+Stellar cannot see M-Pesa or a bank transfer. Someone has to say "this business has paid", and in our system that is the country node. It is a trusted oracle, so we limit what a wrong or dishonest confirmation can cost.
+
+The flow:
+
+1. The business pays shillings to the node's SasaPay or TEMBO collection account and quotes its reference.
+2. The provider sends us a signed webhook.
+3. We check the signature, the amount and the reference. Then we credit the business's pay-in in our ledger, tied to its quote and the provider's receipt number.
+4. Only then can the business's payments be included in a cycle. The treasury never pays out against money that has not been confirmed.
+
+The limits:
+
+- Each node has a cap per cycle. It starts at $10,000 and can never be more than the treasury holds. A false confirmation cannot cost more than the cap.
+- The service that credits pay-ins cannot sign treasury payments. Treasury payments over $10K need a person to approve them in DFNS.
+- Every day we match credited pay-ins against the provider's statement, and Stellar payments against our ledger. If anything does not match, that node's next cycle is paused and we are alerted.
+- Every credit points to a provider receipt, and every Stellar payment carries a memo that points to a cycle and an invoice. An auditor can follow any payment end to end.
+
+## 8. If a node does not repay
+
+The treasury is Rift's own money. There is no pool and no outside lender, so a late repayment is a loss to us and to nobody else.
+
+The risk is smaller than a normal loan. The treasury only pays out after the paying businesses' shillings have reached the node's provider account. So a node that is late has the money. What has gone wrong is the conversion to dollars, or the provider.
+
+Nodes must repay within two days of the cycle closing (T+2).
+
 ```mermaid
 stateDiagram-v2
   direction LR
@@ -366,76 +367,84 @@ stateDiagram-v2
   Overdue --> Repaid: late repayment and reconciliation
   Repaid --> [*]
 ```
- 
-- **If a repayment is overdue:**
-  - The node is suspended: no new obligations for its businesses and no new advances. The other node keeps running.
-  - The on-call engineer is alerted, the PSP balance is checked, and the conversion is rerouted to a second on-ramp partner.
-  - Rift's own capital bears the loss. Businesses already paid are unaffected.
-- **Exposure is capped by:** the per-node cycle cap; treasury policy (velocity and amount limits); and a minimum treasury buffer kept above the largest single cycle.
-- **Recovery.** When repayment lands the cycle moves to `Repaid`. The node is reinstated only after reconciliation.
-## 9. FX risk between the SEP-38 quote and settlement
- 
-Both kinds of quote are firm and come from the same pricing service: SEP-38 quotes for inbound SEP-31 payments, and in-app quotes for a business's local pay-in.
- 
-| Window | Who bears it | Control |
+
+If a node is late:
+
+1. We suspend it. Its businesses cannot submit new payments and it gets no new advances. The other node carries on.
+2. Our on-call engineer is alerted. We check the provider balance and route the conversion through a second on-ramp partner.
+3. When the repayment lands, we reconcile and then switch the node back on.
+
+Suppliers who were already paid are not affected. Our exposure is limited by the per-node cap, the treasury's DFNS limits, and a buffer we keep in the treasury above the largest single cycle.
+
+## 9. FX risk between the quote and settlement
+
+A business gets a firm quote before it pays in. Quotes for incoming SEP-31 payments (SEP-38) and quotes inside our app come from the same pricing service and follow the same rules.
+
+| Period | Who carries the FX risk | How it is limited |
 | --- | --- | --- |
-| Quote issued → funds received | Nobody | Firm quote with a short `expires_at`. If a business's local pay-in arrives late, the quote is void and the business gets a new one. For an inbound SEP-31 payment, the transaction moves to `expired`. |
-| Funds received → cycle close | Rift (node) | Obligation locked in USD at the quote. The payee's currency amount is also locked at submission. |
-| Cycle close → node converts to USDC (≤ T+2) | Rift (node) | Only the residual is converted (170,000 of 650,000 in the example). Quote spread covers the expected move. Per-node cap. Same-day conversion with partners. |
- 
-Businesses carry no FX risk after their quote is locked. Rift's exposure is capped by the daily cycle, the per-node cap and the fact that only the residual is converted.
- 
-## 10. Stellar features used
- 
-| Feature | Use |
+| From the quote until the money arrives | Nobody | The quote is firm and expires quickly. If a pay-in arrives late, the quote is void and the business gets a new one. A late SEP-31 payment becomes `expired`. |
+| From money arriving until the cycle closes | Rift | The business's obligation is fixed in USD at the quoted rate. The supplier's amount is fixed too. |
+| From cycle close until the node converts (at most T+2) | Rift | We only convert the net amount: 170,000 out of 650,000 in the example. The quote includes a spread. Nodes convert the same day where they can. The per-node cap limits the total. |
+
+Once a business has a quote, it carries no FX risk. We carry it, for at most two days, on the net amount only.
+
+## 10. Stellar features we use
+
+| Feature | Why |
 | --- | --- |
-| Native USDC (classic asset, trustlines) | Every settlement payment |
-| Sponsored reserves (CAP-33) | Business accounts, trustlines and optional extra signers, with no XLM for businesses |
-| Fee-bump transactions (CAP-15) | Rift pays network fees for business payments |
-| Multisig (`SetOptions` thresholds) | Optional on-chain second approver for business accounts |
-| Memos | Link every payment to a cycle and invoice. SEP-31 payments use the memo the receiving anchor issues. |
-| SEP-1, 10, 12, 31, 38 | Via Anchor Platform |
-| Stellar RPC / Horizon | Submission, indexing, reconciliation, monitoring |
- 
-## 11. On-chain footprint and volume measurement
- 
-**Rift's on-chain footprint:**
- 
+| USDC and trustlines | Every settlement payment |
+| Sponsored reserves (CAP-33) | Business accounts and trustlines without the business holding XLM |
+| Fee-bump transactions (CAP-15) | We pay network fees for business payments |
+| Multisig | Optional second approver on a business account |
+| Memos | Tie each payment to a cycle and an invoice |
+| SEP-1, 10, 12, 31, 38 | Through Anchor Platform |
+| Stellar RPC and Horizon | Submitting, indexing, reconciling and monitoring |
+
+## 11. Our accounts on Stellar and how we count volume
+
+Our footprint is:
+
 - the treasury account
-- the KE and TZ node accounts
-- both anchor distribution accounts
+- the Kenya and Tanzania node accounts
+- the two anchor distribution accounts
 - the fee and sponsor account
-- every sponsored business account (CAP-33)
-**Business payment volume** is the total USDC value of business payments settled on Stellar through these accounts.
- 
-**Counted:**
- 
-- treasury payouts to international suppliers on a business's behalf (each with an invoice memo)
-- payments from business accounts to external addresses
-- payments into business accounts from external accounts (including Wallets Kit pay-ins)
-- SEP-31 payments from external anchors to Rift's nodes
-**Not counted:**
- 
-- transfers between Rift accounts (treasury ↔ nodes, KE↔TZ net settlement, repayments)
+- every business account we sponsor
+
+Business payment volume is the USDC value of business payments settled through these accounts.
+
+We count:
+
+- treasury payments to international suppliers on behalf of a business
+- payments from a business account to an outside address
+- payments into a business account from an outside account
+- SEP-31 payments from other anchors to our nodes
+
+We do not count:
+
+- transfers between our own accounts (treasury to nodes, the net settlement, repayments)
 - CCTP mints
-- sponsorship and fee operations
+- sponsorship and fee transactions
+
 ## 12. Security and monitoring
- 
-- **Threat model.** STRIDE. Covers the node oracle, the treasury and node keys, DFNS policies, Anchor Platform endpoints and webhooks, and the settlement service.
-- **Monitoring.** Alerts on:
-  - treasury outflows above the threshold or to non-whitelisted addresses
-  - balance below the buffer
-  - overdue repayments
-  - ledger vs on-chain mismatches
-  - failed or stuck SEP-31 transactions
-  - signer or threshold changes on Rift accounts
-- **Key management.** All Rift keys live in DFNS (MPC) under Policy Engine rules. Business keys are delegated to the business's passkey.
+
+We will write a STRIDE threat model covering the node's oracle role, treasury and node keys, DFNS policies, the Anchor Platform endpoints and webhooks, and the settlement service.
+
+We will alert on:
+
+- treasury payments over the limit or to an address not on the whitelist
+- the treasury balance falling below its buffer
+- late repayments
+- any difference between our ledger and Stellar
+- SEP-31 transactions that fail or get stuck
+- any change to signers or thresholds on our accounts
+
+All of our keys are held in DFNS. Business keys are controlled by the business's passkey.
+
 ## 13. Open source
- 
-These are published under an open-source licence:
- 
-- the Stellar settlement adapter (DFNS signing, fee bumps, sponsorship and memo conventions)
+
+We will publish:
+
+- our Stellar settlement code (DFNS signing, fee bumps, sponsorship, memo format)
 - the indexer and volume report
-- the Anchor Platform business-server adapters for SasaPay and TEMBO
+- the SasaPay and TEMBO adapters for Anchor Platform
 - integration docs
- 
