@@ -161,7 +161,17 @@ All Stellar accounts are classic accounts (G-addresses). USDC is Circle's native
 | Fee and sponsor account | DFNS org wallet | Settlement service | Pays fee bumps (CAP-15) and sponsors reserves (CAP-33); holds XLM only |
 | Business accounts | DFNS **delegated** wallets | The business, with its passkey | Optional second signer (finance officer) via Stellar multisig |
  
-- **No XLM for businesses.** Rift creates each business account and its USDC trustline inside a sponsorship sandwich (`BeginSponsoringFutureReserves` / `EndSponsoringFutureReserves`, CAP-33), so Rift pays the base and trustline reserves. Business payments are wrapped in fee-bump transactions (CAP-15) paid from the fee account. Both are built with the Stellar SDK and submitted through DFNS's Broadcast API.
+- **No XLM for businesses.** Rift creates each business account and its USDC trustline inside a sponsorship sandwich (`BeginSponsoringFutureReserves` / `EndSponsoringFutureReserves`, CAP-33), so Rift pays the base and trustline reserves. Business payments are wrapped in fee-bump transactions (CAP-15) paid from the fee account.
+- **Signing model.** DFNS holds keys and produces signatures. Rift builds every transaction with the Stellar SDK. A Stellar signature is an ed25519 signature over the transaction hash, so it doesn't matter which account is the transaction source.
+  - *Single-signer transactions* (treasury and node payments): sent through DFNS's sign-and-broadcast endpoint, so Policy Engine rules see the payment before it is signed.
+  - *Multi-party transactions* (sponsored account setup, fee bumps, two-signer payments): Rift computes the transaction hash with the Stellar SDK (`tx.hash()`). Each signer's DFNS key signs that 32-byte hash through the key signature endpoint (`POST /keys/{keyId}/signatures`, `kind: Hash`), which returns the ed25519 signature without broadcasting. Rift attaches the signatures to the envelope (`addSignature`, which also verifies each one) and submits it to Stellar RPC itself. This path does not depend on which account is the transaction source.
+  - Because hash signing shows DFNS only a hash, Rift's app displays the decoded payment (recipient, amount, memo) to the user before the passkey prompt, and signature requests on Rift's own keys are gated by a `Wallets:Sign` policy.
+| Transaction | Source account | Signatures needed | How they are collected |
+| --- | --- | --- | --- |
+| Create business account + USDC trustline (sponsored) | Fee and sponsor account | Sponsor, and the new business key (for `ChangeTrust` and `EndSponsoringFutureReserves`) | Sponsor: DFNS org signature. Business: DFNS delegated signature, approved with the passkey. |
+| Business payment | Business account | Business key (inner transaction); fee account (fee-bump envelope) | Business signs the inner transaction with its passkey. The fee account signs the fee bump. |
+| Business payment with second approver | Business account | Both business signers (inner); fee account (fee bump) | Each signer approves with their own passkey. Rift attaches both signatures, then the fee bump. |
+| Treasury or node payment | Treasury or node | One | DFNS sign-and-broadcast, after Policy Engine approval |
 - **Large-payment approval.** DFNS policies don't apply to delegated wallets, because the business alone controls them. So:
   - Rift's app enforces maker-checker: a payment above the business's limit (default $10K) needs a second user to approve in the app before a signature is requested.
   - Businesses that want this enforced on-chain add the finance officer's DFNS key as a second signer with `SetOptions` (medium threshold 2). Then every payment needs both signatures.
@@ -176,7 +186,7 @@ All Stellar accounts are classic accounts (G-addresses). USDC is Circle's native
 | SEP-1 | `stellar.toml` per node on Rift's domain |
 | SEP-10 | Authentication for partner anchors, wallets and business accounts |
 | SEP-12 | KYB for every business; a business can't transact until SEP-12 status is `ACCEPTED` |
-| SEP-38 | Firm quotes from Rift's pricing service (`POST /quote`, short `expires_at`) |
+| SEP-38 | Firm quotes for inbound SEP-31 payments (`POST /quote`, `context: sep31`, short `expires_at`), priced by Rift's pricing service. In-app pay-in quotes come from the same service with the same firm-quote model. |
 | SEP-31 (receive) | Other anchors and Rift's own treasury send USDC; the node pays out KES / TZS via SasaPay / TEMBO |
 | Rift builds | Business server: SEP-12 customer callbacks, pricing endpoint, and the payout adapter (`notify_onchain_funds_received` → partner payout → `notify_offchain_funds_sent`) |
  
@@ -185,7 +195,8 @@ All Stellar accounts are classic accounts (G-addresses). USDC is Circle's native
 | Item | Detail |
 | --- | --- |
 | Role | Business wallets (delegated, passkey) and Rift's treasury, node and fee wallets (org, policy-controlled) |
-| Rift builds | Delegated registration and login, wallet creation, sponsored account and trustline setup, fee-bumped payments, Policy Engine configuration |
+| Rift builds | Delegated registration and login, wallet creation, sponsored account and trustline setup, fee-bumped payments, signature collection and envelope assembly, Policy Engine configuration |
+| DFNS endpoints used | Delegated registration and login; create wallet; sign-and-broadcast (`kind: Transaction`, XDR envelope) for single-signer payments; key signature (`POST /keys/{keyId}/signatures`, `kind: Hash`, no broadcast) for multi-party transactions |
  
 ### 4.3 CCTP
  
@@ -241,7 +252,8 @@ close_cycle(cycle_id) -> { net_per_node: Map<node_id, usd>, intl_payouts: Payout
  
 // Settlement on Stellar
 build_batch(cycle_id) -> StellarPayment[]   // { from, to, asset: USDC, amount, memo, kind }
-submit(batch)         -> { tx_hash, status }[]   // signed through DFNS, retried idempotently
+submit(batch)         -> { tx_hash, status }[]   // treasury payments via DFNS sign-and-broadcast, retried idempotently
+collect_signatures(tx_xdr, signers[]) -> signed_xdr   // multi-party: each DFNS key signs tx.hash(), attached by Rift
 record_repayment(cycle_id, node_id, tx_hash)
 mark_overdue(cycle_id, node_id)              // runs at T+2 if not repaid; suspends node
  
@@ -297,7 +309,7 @@ sequenceDiagram
   participant N as KE node
  
   B->>R: Log in with passkey (KYB done via SEP-12)
-  B->>R: Request firm quote (SEP-38)
+  B->>R: Request firm quote from pricing service
   R-->>B: quote_id, rate, expires_at
   B->>P: Pay KES with quote reference before expiry
   P->>R: Webhook - receipt confirmed
@@ -363,9 +375,11 @@ stateDiagram-v2
 - **Recovery.** When repayment lands the cycle moves to `Repaid`. The node is reinstated only after reconciliation.
 ## 9. FX risk between the SEP-38 quote and settlement
  
+Both kinds of quote are firm and come from the same pricing service: SEP-38 quotes for inbound SEP-31 payments, and in-app quotes for a business's local pay-in.
+ 
 | Window | Who bears it | Control |
 | --- | --- | --- |
-| Quote issued → funds received | Nobody | Firm quote with a short `expires_at`. Late funds mean the quote expires (SEP-31 status `expired`) and the business gets a new one. |
+| Quote issued → funds received | Nobody | Firm quote with a short `expires_at`. If a business's local pay-in arrives late, the quote is void and the business gets a new one. For an inbound SEP-31 payment, the transaction moves to `expired`. |
 | Funds received → cycle close | Rift (node) | Obligation locked in USD at the quote. The payee's currency amount is also locked at submission. |
 | Cycle close → node converts to USDC (≤ T+2) | Rift (node) | Only the residual is converted (170,000 of 650,000 in the example). Quote spread covers the expected move. Per-node cap. Same-day conversion with partners. |
  
