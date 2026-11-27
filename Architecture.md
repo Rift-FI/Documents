@@ -14,6 +14,8 @@
  
 ## 2. Components and trust boundaries
  
+### 2.1 Component overview
+ 
 ```mermaid
 flowchart LR
   subgraph USERS["Users"]
@@ -76,6 +78,69 @@ flowchart LR
   TREAS -->|USDC| SUP
   BACC -->|USDC| SUP
 ```
+ 
+### 2.2 Money flow
+ 
+The numbers follow one daily cycle: (1) local pay-ins, (2) USDC to international suppliers, (3) net settlement between countries over SEP-31, (4) local payouts, (5) nodes convert the residual, (6) nodes repay the treasury. Unnumbered flows happen at any time.
+ 
+```mermaid
+flowchart LR
+  subgraph LOCAL["Local currency - off-chain"]
+    direction TB
+    PAYER["Paying businesses"]
+    SASA["SasaPay - KES float"]
+    TEMBO["TEMBO - TZS float"]
+    RCPT["Local recipients"]
+  end
+ 
+  subgraph BASE["Base"]
+    direction TB
+    ONR["On-ramp partners"]
+    RB["Rift USDC on Base"]
+  end
+ 
+  CCTP["CCTP burn and mint"]
+ 
+  subgraph XLM["Stellar - Rift accounts"]
+    direction TB
+    TREAS[("Treasury")]
+    KEN[("KE node")]
+    TZN[("TZ node")]
+    KED[("KE anchor distribution")]
+    TZD[("TZ anchor distribution")]
+    FEE[("Fee and sponsor account")]
+    BACC[("Business accounts")]
+  end
+ 
+  subgraph OUT["External on Stellar"]
+    direction TB
+    SUP["International suppliers"]
+    BUY["International buyers"]
+    ANC["Other anchors"]
+  end
+ 
+  PAYER -->|1 KES or TZS pay-in| SASA
+  PAYER -->|1 KES or TZS pay-in| TEMBO
+  TREAS -->|2 USDC with invoice memo| SUP
+  TREAS -->|3 SEP-31 net settlement| KED
+  TREAS -->|3 SEP-31 net settlement| TZD
+  SASA -->|4 KES payout| RCPT
+  TEMBO -->|4 TZS payout| RCPT
+  SASA -->|5 convert residual| ONR
+  TEMBO -->|5 convert residual| ONR
+  ONR -->|USDC| CCTP
+  RB -->|treasury funding| CCTP
+  CCTP -->|mint| TREAS
+  KEN -->|6 repay by T+2| TREAS
+  TZN -->|6 repay by T+2| TREAS
+  BUY -->|invoice payment| BACC
+  BACC -->|USDC payment| SUP
+  ANC -->|SEP-31| KED
+  ANC -->|SEP-31| TZD
+  FEE -.->|reserves and fee bumps| BACC
+```
+ 
+### 2.3 Trust boundaries
  
 | Boundary | Who holds what | Trust assumption |
 | --- | --- | --- |
@@ -278,6 +343,18 @@ Residuals are paid from Rift's own treasury, and nodes repay the treasury. No ou
 - **Why default risk is low.** Payouts happen only after the payers' local currency has reached the node's PSP account. A late repayment means a conversion delay or a PSP problem, not a missing borrower.
 - **Due time.** T+2 after the cycle closes.
 - **Cycle states.** `Open → Closed → Settled → Repaid`, or `Overdue`.
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Open
+  Open --> Closed: daily close at 3pm EAT
+  Closed --> Settled: treasury payouts confirmed on Stellar
+  Settled --> Repaid: nodes repay by T+2
+  Settled --> Overdue: not repaid at T+2, node suspended
+  Overdue --> Repaid: late repayment and reconciliation
+  Repaid --> [*]
+```
+ 
 - **If a repayment is overdue:**
   - The node is suspended: no new obligations for its businesses and no new advances. The other node keeps running.
   - The on-call engineer is alerted, the PSP balance is checked, and the conversion is rerouted to a second on-ramp partner.
