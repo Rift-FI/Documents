@@ -15,55 +15,66 @@
 ## 2. Components and trust boundaries
  
 ```mermaid
-flowchart TB
-  subgraph USERS["External"]
-    BIZ["KE / TZ businesses"]
-    SUP["International suppliers<br/>(Stellar USDC address)"]
-    BUY["International buyers<br/>(any Stellar wallet)"]
-    ANC["Other Stellar anchors / wallets"]
-  end
- 
-  subgraph PARTNERS["Licensed partners (off-chain)"]
-    SASA["SasaPay (KES)"]
-    TEMBO["TEMBO (TZS)"]
-    OTC["On-ramp / OTC partners<br/>(USDC on Base)"]
+flowchart LR
+  subgraph USERS["Users"]
+    direction TB
+    BIZ["KE and TZ businesses"]
+    BUY["International buyers"]
+    ANC["Other anchors and wallets"]
   end
  
   subgraph RIFT["Rift backend"]
-    APP["Rift app + API"]
-    LEDGER["Ledger + netting engine"]
-    RFQ["Pricing service"]
-    SETTLE["Settlement service<br/>+ Stellar indexer"]
+    direction TB
+    APP["Rift app and API"]
+    LEDGER["Ledger and netting engine"]
+    PRICE["Pricing service"]
+    SETTLE["Settlement service and indexer"]
   end
  
   subgraph INT["Integrations"]
-    APKE["Anchor Platform — KE node"]
-    APTZ["Anchor Platform — TZ node"]
-    DFNS["DFNS<br/>delegated + org wallets"]
-    CCTP["CCTP<br/>(CctpForwarder)"]
+    direction TB
     SWK["Stellar Wallets Kit"]
+    APKE["Anchor Platform - KE node"]
+    APTZ["Anchor Platform - TZ node"]
+    DFNS["DFNS wallets"]
+    CCTP["CCTP from Base"]
   end
  
-  subgraph STELLAR["Stellar network"]
-    TREAS[("Rift treasury<br/>USDC")]
-    NODES[("KE / TZ node accounts")]
-    BACC[("Business accounts<br/>sponsored, CAP-33")]
+  subgraph XLM["Stellar network"]
+    direction TB
+    BACC[("Business accounts")]
+    NODES[("KE and TZ node accounts")]
+    TREAS[("Treasury - USDC")]
   end
  
-  BIZ -- "passkey (WebAuthn)" --> APP
-  APP --> DFNS
-  BIZ -- "KES / TZS pay-in" --> SASA & TEMBO
-  SASA & TEMBO -- "webhooks" --> LEDGER
-  APKE & APTZ <--> LEDGER
-  RFQ --> APKE & APTZ
-  LEDGER --> SETTLE
-  SETTLE -- "signs via DFNS policy" --> TREAS
-  TREAS -- "USDC + invoice memo" --> SUP
-  TREAS -- "SEP-31 net settlement" --> NODES
-  ANC -- "SEP-31" --> APKE & APTZ
-  BUY --> SWK -- "USDC to invoice" --> BACC
-  BACC -- "USDC payments" --> SUP
-  OTC -- "USDC on Base" --> CCTP -- "mint on Stellar" --> TREAS
+  subgraph OFF["Local rails"]
+    direction TB
+    SASA["SasaPay - KES"]
+    TEMBO["TEMBO - TZS"]
+  end
+ 
+  SUP["International suppliers"]
+ 
+  BIZ -->|passkey| APP
+  BUY --> SWK
+  ANC -->|SEP-31| APKE
+  ANC -->|SEP-31| APTZ
+  APP --> LEDGER
+  PRICE -->|SEP-38| APKE
+  PRICE -->|SEP-38| APTZ
+  APKE -->|events| LEDGER
+  APTZ -->|events| LEDGER
+  LEDGER -->|daily cycle| SETTLE
+  SETTLE --> DFNS
+  DFNS -->|signs| BACC
+  DFNS -->|signs| NODES
+  DFNS -->|signs| TREAS
+  SWK --> BACC
+  CCTP --> TREAS
+  APKE --- SASA
+  APTZ --- TEMBO
+  TREAS -->|USDC| SUP
+  BACC -->|USDC| SUP
 ```
  
 | Boundary | Who holds what | Trust assumption |
@@ -94,7 +105,7 @@ All Stellar accounts are classic accounts (G-addresses). USDC is Circle's native
  
 ### 4.1 Anchor Platform (KE and TZ nodes)
  
-| | |
+| Item | Detail |
 | --- | --- |
 | Role | One Anchor Platform per country node, for local-currency receive and payout |
 | SEP-1 | `stellar.toml` per node on Rift's domain |
@@ -106,14 +117,14 @@ All Stellar accounts are classic accounts (G-addresses). USDC is Circle's native
  
 ### 4.2 DFNS
  
-| | |
+| Item | Detail |
 | --- | --- |
 | Role | Business wallets (delegated, passkey) and Rift's treasury, node and fee wallets (org, policy-controlled) |
 | Rift builds | Delegated registration and login, wallet creation, sponsored account and trustline setup, fee-bumped payments, Policy Engine configuration |
  
 ### 4.3 CCTP
  
-| | |
+| Item | Detail |
 | --- | --- |
 | Role | Move USDC from Base to the Stellar treasury, 1:1 native |
 | Flow | `depositForBurn` on Base with destination domain 27 (Stellar). `mintRecipient` and `destinationCaller` are set to Circle's `CctpForwarder`, with the treasury as forward recipient in hook data. The treasury holds a USDC trustline. |
@@ -122,7 +133,7 @@ All Stellar accounts are classic accounts (G-addresses). USDC is Circle's native
  
 ### 4.4 Stellar Wallets Kit
  
-| | |
+| Item | Detail |
 | --- | --- |
 | Role | Invoice pay-in page for international buyers paying a Rift business |
 | Flow | Buyer connects Freighter, LOBSTR, xBull or another supported wallet and pays USDC directly to the business's account, with the invoice reference as memo |
@@ -211,26 +222,27 @@ Anchor Platform integration points:
  
 ```mermaid
 sequenceDiagram
+  autonumber
   participant B as KE business
   participant R as Rift backend
-  participant PSP as SasaPay
-  participant T as Treasury (DFNS)
+  participant P as SasaPay
+  participant T as Treasury
   participant S as CN supplier
-  participant APTZ as Anchor Platform TZ
-  participant N as KE node (DFNS)
+  participant A as Anchor Platform TZ
+  participant N as KE node
  
-  B->>R: Login with passkey; KYB done via SEP-12
+  B->>R: Log in with passkey (KYB done via SEP-12)
   B->>R: Request firm quote (SEP-38)
   R-->>B: quote_id, rate, expires_at
-  B->>PSP: Pay KES with quote reference (before expires_at)
-  PSP->>R: Webhook: receipt confirmed
-  R->>R: credit_prefund (quote_id, receipt)
-  B->>R: Submit obligation (supplier, USD amount, invoice), approved in app
-  Note over R: 15:00 EAT cycle close: net per node + international leg
-  R->>T: Settlement batch (DFNS policy approval)
-  T->>S: USDC + invoice memo
-  T->>APTZ: SEP-31: KE→TZ net in USDC
-  APTZ->>APTZ: Pay TZ recipients in TZS via TEMBO
+  B->>P: Pay KES with quote reference before expiry
+  P->>R: Webhook - receipt confirmed
+  R->>R: credit_prefund with quote_id and receipt
+  B->>R: Submit obligation (supplier, USD amount, invoice)
+  Note over R: Daily cycle close at 15:00 EAT - net per node and international leg
+  R->>T: Settlement batch, approved by DFNS policy
+  T->>S: USDC with invoice memo
+  T->>A: SEP-31 payment for the KE to TZ net
+  A->>A: Pay TZ recipients in TZS via TEMBO
   N->>T: Repay residual in USDC by T+2
 ```
  
